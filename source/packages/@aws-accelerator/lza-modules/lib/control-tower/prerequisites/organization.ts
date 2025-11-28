@@ -156,7 +156,7 @@ export abstract class Organization {
           return true;
         }
       default:
-        if (accounts.length > 1) {
+        if (accounts.length > 10) {
           Organization.logger.warn(
             `AWS Organizations have multiple accounts "${accounts
               .map(account => account.Name + ' -> ' + account.Email)

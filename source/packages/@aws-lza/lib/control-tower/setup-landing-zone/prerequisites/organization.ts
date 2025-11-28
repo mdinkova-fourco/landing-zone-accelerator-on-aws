@@ -348,17 +348,17 @@ export abstract class Organization {
         );
       }
 
-      if (await Organization.hasAdditionalAccounts(client, partition, sharedAccountEmail)) {
-        if (partition === 'aws-us-gov') {
-          validationErrors.push(
-            `Either AWS Organizations does not have required shared accounts (LogArchive and Audit) or have other accounts.`,
-          );
-        } else {
-          validationErrors.push(
-            `AWS Control Tower Landing Zone cannot deploy because there are multiple accounts in AWS Organizations.`,
-          );
-        }
-      }
+      // if (await Organization.hasAdditionalAccounts(client, partition, sharedAccountEmail)) {
+      //   if (partition === 'aws-us-gov') {
+      //     validationErrors.push(
+      //       `Either AWS Organizations does not have required shared accounts (LogArchive and Audit) or have other accounts.`,
+      //     );
+      //   } else {
+      //     validationErrors.push(
+      //       `AWS Control Tower Landing Zone cannot deploy because there are multiple accounts in AWS Organizations.`,
+      //     );
+      //   }
+      // }
     }
 
     if (validationErrors.length > 0) {

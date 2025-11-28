@@ -359,9 +359,9 @@ export abstract class Organization {
             `Either AWS Organizations does not have required shared accounts (LogArchive and Audit) or have other accounts.`,
           );
         } else {
-          validationErrors.push(
-            `AWS Control Tower Landing Zone cannot deploy because there are multiple accounts in AWS Organizations.`,
-          );
+          // validationErrors.push(
+          //   `AWS Control Tower Landing Zone cannot deploy because there are multiple accounts in AWS Organizations.`,
+          // );
         }
       }
     }

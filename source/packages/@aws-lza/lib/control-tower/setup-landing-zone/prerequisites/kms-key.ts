@@ -89,92 +89,106 @@ export abstract class KmsKey {
       credentials: credentials,
     });
 
+    let keyId: string;
+    let keyArn: string;
+
     if (await KmsKey.aliasExists(client, keyAlias)) {
-      throw new Error(
-        `There is already an AWS Control Tower Landing Zone KMS CMK alias named ${keyAlias}. The alias ${keyAlias} is reserved for AWS Control Tower Landing Zone CMK created by the solution, the solution cannot deploy AWS Control Tower Landing Zone.`,
+      KmsKey.logger.info(`AWS Control Tower Landing Zone encryption key alias ${keyAlias} already exists, retrieving key details`);
+      
+      // Get the existing key details from the alias
+      const aliases = await KmsKey.getAliases(client);
+      const existingAlias = aliases.find(alias => alias.AliasName === keyAlias);
+      
+      if (!existingAlias || !existingAlias.TargetKeyId) {
+        throw new Error(`Found alias ${keyAlias} but could not retrieve the target key ID`);
+      }
+      
+      keyId = existingAlias.TargetKeyId;
+      keyArn = `arn:${partition}:kms:${region}:${accountId}:key/${keyId}`;
+      
+      KmsKey.logger.info(`Using existing AWS Control Tower Landing Zone encryption key, key arn is ${keyArn}`);
+    } else {
+      KmsKey.logger.info(`AWS Control Tower Landing Zone encryption key creation started`);
+      const response = await throttlingBackOff(() =>
+        client.send(
+          new CreateKeyCommand({
+            Description: 'AWS Control Tower Landing Zone encryption key',
+            KeyUsage: 'ENCRYPT_DECRYPT',
+            KeySpec: 'SYMMETRIC_DEFAULT',
+          }),
+        ),
+      );
+
+      keyId = response.KeyMetadata!.KeyId!;
+      keyArn = response.KeyMetadata!.Arn!;
+
+      KmsKey.logger.info(`AWS Control Tower Landing Zone encryption key creation completed, key arn is ${keyArn}`);
+
+      const keyPolicyJson: PolicyDocument = {
+        Version: '2012-10-17',
+        Id: 'AWSControlTowerPolicy',
+        Statement: [
+          {
+            Sid: 'Enable IAM User Permissions',
+            Effect: 'Allow',
+            Principal: {
+              AWS: `arn:${partition}:iam::${accountId}:root`,
+            },
+            Action: 'kms:*',
+            Resource: '*',
+          },
+          {
+            Sid: 'Allow CloudTrail to encrypt/decrypt logs',
+            Effect: 'Allow',
+            Principal: {
+              Service: 'cloudtrail.amazonaws.com',
+            },
+            Action: ['kms:GenerateDataKey*', 'kms:Decrypt'],
+            Resource: `${keyArn}`,
+            Condition: {
+              StringEquals: {
+                'AWS:SourceArn': `arn:${partition}:cloudtrail:${region}:${accountId}:trail/aws-controltower-BaselineCloudTrail`,
+              },
+              StringLike: {
+                'kms:EncryptionContext:aws:cloudtrail:arn': `arn:${partition}:cloudtrail:*:${accountId}:trail/*`,
+              },
+            },
+          },
+          {
+            Sid: 'Allow AWS Config to encrypt/decrypt logs',
+            Effect: 'Allow',
+            Principal: {
+              Service: 'config.amazonaws.com',
+            },
+            Action: ['kms:GenerateDataKey', 'kms:Decrypt'],
+            Resource: `${keyArn}`,
+          },
+        ],
+      };
+
+      await throttlingBackOff(() =>
+        client.send(
+          new PutKeyPolicyCommand({
+            KeyId: keyId,
+            PolicyName: 'default',
+            Policy: JSON.stringify(keyPolicyJson),
+          }),
+        ),
+      );
+
+      await throttlingBackOff(() =>
+        client.send(
+          new CreateAliasCommand({
+            AliasName: keyAlias,
+            TargetKeyId: keyId,
+          }),
+        ),
+      );
+
+      KmsKey.logger.info(
+        `AWS Control Tower Landing Zone encryption key creation completed successfully. Key arn is ${keyArn}`,
       );
     }
-
-    KmsKey.logger.info(`AWS Control Tower Landing Zone encryption key creation started`);
-    const response = await throttlingBackOff(() =>
-      client.send(
-        new CreateKeyCommand({
-          Description: 'AWS Control Tower Landing Zone encryption key',
-          KeyUsage: 'ENCRYPT_DECRYPT',
-          KeySpec: 'SYMMETRIC_DEFAULT',
-        }),
-      ),
-    );
-
-    const keyId = response.KeyMetadata!.KeyId!;
-    const keyArn = response.KeyMetadata!.Arn!;
-
-    KmsKey.logger.info(`AWS Control Tower Landing Zone encryption key creation completed, key arn is ${keyArn}`);
-
-    const keyPolicyJson: PolicyDocument = {
-      Version: '2012-10-17',
-      Id: 'AWSControlTowerPolicy',
-      Statement: [
-        {
-          Sid: 'Enable IAM User Permissions',
-          Effect: 'Allow',
-          Principal: {
-            AWS: `arn:${partition}:iam::${accountId}:root`,
-          },
-          Action: 'kms:*',
-          Resource: '*',
-        },
-        {
-          Sid: 'Allow CloudTrail to encrypt/decrypt logs',
-          Effect: 'Allow',
-          Principal: {
-            Service: 'cloudtrail.amazonaws.com',
-          },
-          Action: ['kms:GenerateDataKey*', 'kms:Decrypt'],
-          Resource: `${keyArn}`,
-          Condition: {
-            StringEquals: {
-              'AWS:SourceArn': `arn:${partition}:cloudtrail:${region}:${accountId}:trail/aws-controltower-BaselineCloudTrail`,
-            },
-            StringLike: {
-              'kms:EncryptionContext:aws:cloudtrail:arn': `arn:${partition}:cloudtrail:*:${accountId}:trail/*`,
-            },
-          },
-        },
-        {
-          Sid: 'Allow AWS Config to encrypt/decrypt logs',
-          Effect: 'Allow',
-          Principal: {
-            Service: 'config.amazonaws.com',
-          },
-          Action: ['kms:GenerateDataKey', 'kms:Decrypt'],
-          Resource: `${keyArn}`,
-        },
-      ],
-    };
-
-    await throttlingBackOff(() =>
-      client.send(
-        new PutKeyPolicyCommand({
-          KeyId: keyId,
-          PolicyName: 'default',
-          Policy: JSON.stringify(keyPolicyJson),
-        }),
-      ),
-    );
-
-    await throttlingBackOff(() =>
-      client.send(
-        new CreateAliasCommand({
-          AliasName: keyAlias,
-          TargetKeyId: response.KeyMetadata!.KeyId!,
-        }),
-      ),
-    );
-
-    KmsKey.logger.info(
-      `AWS Control Tower Landing Zone encryption key creation completed successfully. Key arn is ${keyArn}`,
-    );
 
     return keyArn;
   }
